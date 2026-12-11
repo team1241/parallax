@@ -253,6 +253,7 @@ class WeightSpec:
     rel: str            # path relative to the main checkout == path on the pod
     reader: str         # who loads it (for the manifest)
     required: bool = True
+    judge: bool = False  # local FRC Judge only; skipped by `up --no-judge`
 
 
 # Every weight file the DEFAULT config loads (Nov 12 2026), resolved the same
@@ -273,7 +274,7 @@ WEIGHTS = (
     WeightSpec("data/teacher/models/s4_embedder.pt",
                "robot_embedder=s4 (S4 same-robot embedder)"),
     WeightSpec("data/teacher/models/frc_judge_e4b_v3.tar",
-               "web/frc_judge/server.py (Gemma 4 E4B FRC Judge v3 LoRA adapter)"),
+               "web/frc_judge/server.py (Gemma 4 E4B FRC Judge v3 LoRA adapter)", judge=True),
     WeightSpec("checkpoints/sam2.1_hiera_small.pt",
                "tracking_backend=sam2 fallback only (if facebook/sam3 access fails)",
                required=False),
@@ -339,10 +340,12 @@ def filtered_code_tar(ref: str, repo: Path = REPO) -> tuple[bytes, list]:
     return buf.getvalue(), names
 
 
-def weights_manifest(main: Path, include_optional: bool = True) -> list:
+def weights_manifest(main: Path, include_optional: bool = True, include_judge: bool = True) -> list:
     rows = []
     for w in WEIGHTS:
         if not w.required and not include_optional:
+            continue
+        if w.judge and not include_judge:
             continue
         p = main / w.rel
         if not p.exists():
@@ -377,14 +380,15 @@ def snapshot_db(main: Path, dest: Path) -> Path:
 
 
 def plan_bundle(ref: str, *, include_db: bool, include_event_state: bool,
-                include_sam2: bool, scratch: Path, code_only: bool = False) -> BundlePlan:
+                include_sam2: bool, scratch: Path, code_only: bool = False,
+                include_judge: bool = True) -> BundlePlan:
     main = main_checkout()
     commit = git("rev-parse", "--short", ref)
     code, names = filtered_code_tar(ref)
     plan = BundlePlan(ref=ref, commit=commit, code_bytes=code, code_files=names)
     if code_only:
         return plan
-    plan.extra += weights_manifest(main, include_optional=include_sam2)
+    plan.extra += weights_manifest(main, include_optional=include_sam2, include_judge=include_judge)
     if include_event_state:
         plan.extra += event_state_files(main)
     if include_db:
@@ -856,7 +860,8 @@ def cmd_up(args) -> int:
     with tempfile.TemporaryDirectory(dir=args.scratch) as td:
         td = Path(td)
         plan = plan_bundle(args.ref, include_db=not args.no_db, include_event_state=not args.no_db,
-                           include_sam2=not args.no_sam2_fallback, scratch=td)
+                           include_sam2=not args.no_sam2_fallback, scratch=td,
+                           include_judge=not args.no_judge)
         if args.dry_run:
             print("DRY RUN — nothing is created. POST https://rest.runpod.io/v1/pods with body:")
             print(json.dumps(redact_body(body), indent=2))
@@ -921,8 +926,16 @@ def deploy_to_pod(st: dict, args, plan: BundlePlan, td: Path, secrets: dict) -> 
     install_secrets(st, secrets)
     if args.cookies:
         upload_cookies(st, args.cookies)
+    # remembered so `push --bootstrap` / `push --with-weights` keep the choice
+    st["no_judge"] = bool(args.no_judge)
+    save_state(st)
     print("bootstrapping (first boot: ~10-15 min for venv + ~3.5 GB SAM3 download)...", flush=True)
-    run_bootstrap(st)
+    run_bootstrap(st, boot_args=judge_boot_args(st))
+
+
+def judge_boot_args(st: dict) -> str:
+    """bootstrap.sh flag for a pod set up with `up --no-judge` (cloud Jev reader)."""
+    return "--no-judge" if st.get("no_judge") else ""
 
 
 def finish_up(st: dict, args) -> int:
@@ -968,7 +981,8 @@ def cmd_up_vast(args, st: dict) -> int:
     with tempfile.TemporaryDirectory(dir=args.scratch) as td:
         td = Path(td)
         plan = plan_bundle(args.ref, include_db=not args.no_db, include_event_state=not args.no_db,
-                           include_sam2=not args.no_sam2_fallback, scratch=td)
+                           include_sam2=not args.no_sam2_fallback, scratch=td,
+                           include_judge=not args.no_judge)
         if args.dry_run:
             if st.get("pod_id"):
                 print(f"DRY RUN — nothing is created. `up` would REUSE vast instance {st['pod_id']} "
@@ -1040,11 +1054,12 @@ def cmd_push(args) -> int:
         plan = plan_bundle(args.ref, include_db=False, include_event_state=False,
                            include_sam2=False, scratch=Path(td), code_only=not args.with_weights)
         if args.with_weights:
-            plan.extra = weights_manifest(main_checkout(), include_optional=True)
+            plan.extra = weights_manifest(main_checkout(), include_optional=True,
+                                          include_judge=not st.get("no_judge"))
         print_plan(plan)
         push_bundle(st, plan, Path(td), replace_code=True)
     if args.bootstrap:
-        run_bootstrap(st)
+        run_bootstrap(st, boot_args=judge_boot_args(st))
     else:
         restart_server(st, force=True)
     st["pushed_ref"] = args.ref
@@ -1864,6 +1879,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--overwrite-db", action="store_true",
                    help="reusing a pod that already has a DB: replace it (and event state) with the local copy")
     p.add_argument("--scratch", default=None, help="temp dir for the bundle (default system temp)")
+    p.add_argument("--no-judge", action="store_true",
+                   help="skip the local Gemma 4 FRC Judge (no frc_judge_e4b_v3.tar needed); "
+                        "the bumper reader uses cloud Jev (JEV_TYPESAFE_API_TOKEN)")
     _common_bundle_flags(p)
     p.set_defaults(fn=cmd_up)
 

@@ -32,17 +32,18 @@ Run Parallax on a RunPod GPU pod, at `parallax.<domain>`, with:
    as one import or one `app.mount` line. Add each hook to `team1241/HOOKS.md` (file,
    line anchor, reason). This keeps `git merge upstream/main` easy.
 2. **Git and GitHub.**
-   - Branch from `main`. Use short branch names (no ticket IDs: this is a team1241 repo,
-     not a CareQuilt repo).
+   - One person works on this repo. Commit on `main` and push straight to `origin main`.
+     No branches and no PRs, unless the user asks for one.
+   - No ticket IDs: this is a team1241 repo, not a CareQuilt repo.
    - The active `gh` account cannot see team1241 repos. Run gh as
      `GH_TOKEN=$(gh auth token --user juwels19) gh ...`.
-   - A PR from a fork targets Paradox2102's repo by default. Always pass
-     `--repo team1241/parallax --base main`.
-   - Commit or push only when the user asks.
+   - If you ever open a PR: a PR from a fork targets Paradox2102's repo by default.
+     Always pass `--repo team1241/parallax --base main`.
+   - Commit or push only when the user asks (a step's stop point counts as asking).
 3. **Remotes.** `origin` is `team1241/parallax`. `upstream` is
-   `Paradox2102/frc-vision-scorer`. Merge upstream into our `main` only in its own PR.
-   Exception: when our `main` has no commits of its own, the user can approve a direct
-   fast-forward and push (done on 2026-12-10).
+   `Paradox2102/frc-vision-scorer`. Merge `upstream/main` into our `main` in its own
+   commit, with no other changes, and only when the user asks. Never push to
+   `upstream`.
 4. **Testing.** The Mac has no CUDA, and the full pipeline does not run on it. Test our
    code locally with pytest in a light Python 3.12 venv (`uv venv --python 3.12`), with
    only the packages our code needs. Merge, then try it on the pod with `rp push`. Do
@@ -151,15 +152,22 @@ has the 4 keys. `python3 deploy/runpod/runpod_cli.py --help` runs.
 Owner: the user (renting a pod costs money). An agent can help with commands.
 
 1. `alias rp='python3 deploy/runpod/runpod_cli.py'`
-2. `rp gpus`, then `rp up --dry-run --secrets-from-env`, then `rp up --gpu "<type>"`.
-   Ask for 8 or more vCPUs. The pipeline uses about 3 to 4 cores, and CPU clock speed
+2. `yolo26n.pt` (the Ultralytics person detector) must be at the repository root. It is
+   git-ignored. Download it from
+   `https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n.pt`.
+   (Done on the Mac on 2026-12-10.)
+3. `rp gpus`, then `rp up --dry-run --secrets-from-env --no-judge`, then
+   `rp up --gpu "<type>" --yes --secrets-from-env --no-judge`. `rp up` asks for 8 or
+   more vCPUs by default. The pipeline uses about 3 to 4 cores, and CPU clock speed
    matters.
-3. Bumper reader: by default the bootstrap installs the local Gemma judge. For hosted
-   Jev, set `JEV_URL=""` when the app starts (see `web/start_all.sh`).
-4. `rp tunnel --reconnect`, then open `http://localhost:8014`.
-5. Load a past event, confirm its calibration on `/calibrate`, and run one match from
+4. Bumper reader: the local Gemma judge needs `data/teacher/models/frc_judge_e4b_v3.tar`,
+   which is not in the repo or LFS. `--no-judge` (a team1241 hook, see `HOOKS.md`)
+   skips it, and the bumper reader uses hosted Jev. To use the local judge later, get
+   the file from Paradox and leave out `--no-judge`.
+5. `rp tunnel --reconnect`, then open `http://localhost:8014`.
+6. Load a past event, confirm its calibration on `/calibrate`, and run one match from
    its TBA video.
-6. Optional: run two matches with `MAX_CONCURRENT_JOBS=2` and hosted Jev, to see if
+7. Optional: run two matches with `MAX_CONCURRENT_JOBS=2` and hosted Jev, to see if
    staggering helps on this GPU. Record the result, but keep the baseline at one job.
 
 Check: the replay and `/scouting` show results. Write the GPU type, the vCPU count and
@@ -178,7 +186,7 @@ Check: the new pod gives the same result as step 1.
 
 ### Step 3: Clerk sign-in
 
-Owner: an agent. Stop point: open the PR.
+Owner: an agent. Stop point: commit and push to `main`.
 
 1. Add `team1241/auth.py`: a **pure ASGI** middleware. Starlette's
    `BaseHTTPMiddleware` does not run for websockets, and `/ws/infer/*` must be covered.
@@ -210,7 +218,7 @@ a match, see live progress and seek in a replay video.
 ### Step 4: the public domain
 
 Owner: an agent for the code. The user creates the Railway service, the DNS records and
-the Clerk production instance. Stop point: open the PR.
+the Clerk production instance. Stop point: commit and push to `main`.
 
 1. In `deploy/runpod/runpod_cli.py`, add an `--http-port` option to `up` that adds
    `<port>/http` to `"ports"`. Use it only after step 3 is merged and on the pod.
@@ -229,7 +237,7 @@ seek in a replay video. After you sign out, the API returns 401.
 
 ### Step 5: bucket storage
 
-Owner: an agent. Stop point: open the PR.
+Owner: an agent. Stop point: commit and push to `main`.
 
 1. Port `bucket.py` and `sync_bucket.py` into `team1241/storage/`. Keep the credential
    names: `BUCKET`, `ENDPOINT`, `REGION`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`.
@@ -244,7 +252,7 @@ Check: terminate the pod, create a new one, and all events and replays come back
 
 ### Step 6: splitter backend
 
-Owner: an agent. Stop point: open the PR.
+Owner: an agent. Stop point: commit and push to `main`.
 
 1. Copy the splitter app and helpers into `team1241/splitter/`. Change the
    `from scouting ...` imports.
@@ -263,7 +271,7 @@ both cut clips, and the clips are in the bucket.
 
 ### Step 7: from clip to Parallax job
 
-Owner: an agent. Stop point: open the PR.
+Owner: an agent. Stop point: commit and push to `main`.
 
 1. Add a poller thread in `team1241/` that reads the splitter's job files and
    hard-links each cut clip to `data/videos/<tba_match_key>.mp4` (see the key table).
@@ -281,7 +289,7 @@ video you did not use.
 
 ### Step 8: splitter page
 
-Owner: an agent. Stop point: open the PR.
+Owner: an agent. Stop point: commit and push to `main`.
 
 1. Build the splitter page from APPS-Video-Scouting as its own Vite bundle in
    `team1241/ui/`, without `AppShell` or the router. Use `@clerk/clerk-react`.
