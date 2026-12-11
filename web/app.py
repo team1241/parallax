@@ -10261,6 +10261,148 @@ class InferenceJob:
                       f"written {stats['anchors_written']} + {stats['elim_anchors_written']} elim"
                       + (f"; fetch error: {fetch_error}" if fetch_error else ""))
 
+    def _apply_label_fill(self, rec, summary: dict) -> None:
+        """label_fill knob: the final naming pass (web/field/label_fill.py)
+        over the finished replay's labels, after window labels. Runs only for
+        a completed, unstopped job. Names unnamed ``rec.frames`` rows
+        (unconfirmed), re-stamps the ``rec.events`` on filled rows, writes the
+        fills into the identity segment rows the finalize step will store
+        (``_window_segments`` when window labels made them, else
+        ``_slot_segments``) and records its stats in ``summary["label_fill"]``.
+        On any error the frames, events and segments are left exactly as they
+        were and ``summary["label_fill"]`` carries the error."""
+        from web.field import label_fill as lf
+        mode = str(getattr(getattr(self, "config", None), "label_fill", "off") or "off")
+        if mode == "off":
+            return
+        if getattr(self, "status", None) != "completed":
+            return
+        if getattr(self, "_stopped", False):     # user STOP: "completed" on a partial match
+            return
+        t0 = time.perf_counter()
+        attr = ("_window_segments" if getattr(self, "_window_segments", None)
+                else "_slot_segments")
+        # Snapshot the fields the pass writes, so a failure part-way through
+        # leaves the replay exactly as it was.
+        events = getattr(rec, "events", None) or []
+        row_keys, ev_keys = ("team_number", "confirmed"), ("team_number", "robot_label")
+        row_snap = [[{k: r[k] for k in row_keys if k in r} for r in f.get("robots") or []]
+                    for f in rec.frames]
+        ev_snap = [{k: ev[k] for k in ev_keys if k in ev} for ev in events]
+        try:
+            fills, stats = lf.apply_label_fill(rec.frames, mode)
+            stats["events_restamped"] = lf.restamp_filled_events(rec.frames, events, fills)
+            segs = getattr(self, attr, None)
+            patched = (lf.patch_segments(segs, rec.frames, fills, lf.SOURCE[mode])
+                       if segs and fills else None)
+        except Exception as e:
+            for f, rows in zip(rec.frames, row_snap):
+                for r, old in zip(f.get("robots") or [], rows):
+                    for k in row_keys:
+                        r.pop(k, None)
+                    r.update(old)
+            for ev, old in zip(events, ev_snap):
+                for k in ev_keys:
+                    ev.pop(k, None)
+                ev.update(old)
+            err = f"{type(e).__name__}: {e}"
+            summary["label_fill"] = {"mode": mode, "error": err}
+            print(f"[label-fill] {mode} failed, labels unchanged: {err}")
+            return
+        if patched is not None:
+            setattr(self, attr, patched)
+            stats["segment_rows"] = attr.lstrip("_")
+            stats["segment_rows_filled"] = sum(
+                1 for rows in patched.values() for r in rows if r.get("source") == lf.SOURCE[mode])
+        stats["seconds"] = round(time.perf_counter() - t0, 3)
+        summary["label_fill"] = stats
+        print(f"[label-fill] {mode}: named {stats['filled_robot_frames']} of "
+              f"{stats['unnamed_robot_frames']} unnamed robot-frames on {stats['filled_frames']} "
+              f"frames ({stats['runs']} runs), {stats['events_restamped']} events re-stamped, "
+              f"{stats.get('segment_rows_filled', 0)} segment rows, {stats['seconds']}s")
+
+    async def _apply_announcer(self, status: str, summary: dict, timings: dict) -> None:
+        """announcer knob: transcribe the match video's announcer audio on the
+        local FRC Judge and save the per-team notes as
+        data/announcer/{event}/{match}.json (web/announcer.py). Runs at
+        finalize after window labels; counts go to ``summary["announcer"]``
+        and the wall time to ``timings["announcer"]``. Skipped (one log line)
+        for an incomplete or stopped job, missing keys, a non-local judge, a
+        video without audio or an empty roster. Never raises: a failure is a
+        degradation warning."""
+        try:
+            if not bool(getattr(self.config, "announcer", True)):
+                return
+            why = None
+            if status != "complete":
+                why = f"status {status}"
+            elif getattr(self, "_stopped", False):
+                why = "job stopped"
+            elif not getattr(self, "event_key", None) or not getattr(self, "match_key", None):
+                why = "no event_key or match_key"
+            if why:
+                print(f"[announcer] skipped: {why}")
+                return
+            from web import announcer, judge_lifecycle
+            if not judge_lifecycle.is_local_jev_url():
+                print("[announcer] skipped: the FRC Judge is not local "
+                      "(use scripts/announcer_backfill.py)")
+                return
+            media = getattr(self, "video_path", None)
+            if not media or not await asyncio.to_thread(announcer.has_audio_stream, media):
+                print("[announcer] skipped: no audio stream in the source video")
+                return
+            names = {num: t.get("name")
+                     for num, t in ((current_event or {}).get("teams") or {}).items()
+                     if isinstance(t, dict)}
+            roster = announcer.build_roster(getattr(self, "match_red_teams", None) or [],
+                                            getattr(self, "match_blue_teams", None) or [],
+                                            names)
+            if not roster:
+                print("[announcer] skipped: no match roster")
+                return
+            t0 = time.perf_counter()
+            try:
+                import gc
+                import torch
+                gc.collect()
+                if torch.cuda.is_available():
+                    torch.cuda.synchronize()
+                    torch.cuda.empty_cache()
+            except Exception as e:
+                print(f"  [announcer] cache release failed: {e}")
+            ok = await judge_lifecycle.ensure_started(
+                should_stop=lambda: getattr(self, "_stopped", False))
+            if not ok:
+                await self._warn_degraded(
+                    "announcer", "announcer transcript skipped: the local FRC Judge did not start")
+                return
+            doc = await asyncio.to_thread(
+                announcer.run_for_match, str(media), roster,
+                event_key=self.event_key, match_key=self.match_key,
+                base_url=announcer.judge_base_url())
+            path = await asyncio.to_thread(announcer.save_doc, doc)
+            timing = doc.get("timing") or {}
+            summary["announcer"] = {
+                "path": str(path),
+                "n_words": len(doc.get("words") or []),
+                "n_events": len(doc.get("events") or []),
+                "asr_s": timing.get("asr_s"),
+                "llm_s": timing.get("llm_s"),
+            }
+            timings["announcer"] = round(time.perf_counter() - t0, 2)
+            n_matched = sum(1 for e in doc.get("events") or [] if e.get("matched"))
+            print(f"[announcer] {summary['announcer']['n_words']} words, "
+                  f"{summary['announcer']['n_events']} notes ({n_matched} matched) "
+                  f"in {timings['announcer']}s -> {path}")
+        except Exception as e:
+            try:
+                await self._warn_degraded(
+                    "announcer", f"announcer transcript failed: {type(e).__name__}: {e}")
+            except Exception as e2:
+                print(f"[announcer] failed ({type(e).__name__}: {e}); "
+                      f"could not raise the warning: {e2}")
+
     def _apply_track_verdicts(self) -> None:
         """Slice 2: after the whole match is processed, classify each track from the
         accumulated evidence and retroactively drop human/static-track rows from the
@@ -13588,6 +13730,19 @@ class InferenceJob:
                         await self._apply_window_labels(rec, summary, timings)
                     except Exception as e:
                         print(f"[window-labels] skipped: {e}")
+                    # label_fill knob: the last naming pass, on the final
+                    # labels (before fuel attribution reads them). Own guard.
+                    try:
+                        self._apply_label_fill(rec, summary)
+                    except Exception as e:
+                        print(f"[label-fill] skipped: {e}")
+                    # announcer knob: after window labels (which has usually
+                    # started the local judge already); never raises, a failure
+                    # is a degradation warning that rides with the replay.
+                    try:
+                        await self._apply_announcer(status, summary, timings)
+                    except Exception as e:
+                        print(f"[announcer] skipped: {e}")
                     if TRACKER_TRACE and getattr(self, "_tracker_trace", None):
                         try:
                             Path("/tmp/frc-tracker-trace.json").write_text(
@@ -13716,7 +13871,8 @@ class InferenceJob:
                 print(f"  Match-identity capture failed ({e})")
             # window_labels (when it ran) replaces the segment-resolve rows;
             # its rows are contiguous, with source window_digits /
-            # window_lineup / window_none.
+            # window_lineup / window_none. label_fill has already cut its
+            # fills out of the unnamed rows (source label_fill_<mode>).
             segs = getattr(self, "_window_segments", None) or getattr(self, "_slot_segments", None)
             if segs:
                 # identity_swap_resolve / identity_segment_resolve: per-slot

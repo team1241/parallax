@@ -1021,6 +1021,26 @@ KNOBS = [
     # to disable.
     Knob("window_labels_fill", "WINDOW_LABELS_FILL", bool, True,
          section="Identity & votes"),
+    # Label fill (web/field/label_fill.py): the LAST naming pass at finalize,
+    # after window labels, on the final per-frame labels. Names unnamed rows
+    # of a slot "run" (consecutive presence, split at a > 1 s gap or a > 1 m
+    # step faster than 8 m/s) from labels the run already carries; existing
+    # labels never change, fills are unconfirmed (HUD "1234?", segment source
+    # label_fill_<mode>), one team per alliance per frame. "bracketed": an
+    # unnamed stretch only when the labels just before and just after it are
+    # the same team. "persist": the run's top team when it holds >= 80% of
+    # the run's labels so far, forward then backward (no second-team
+    # fallback). Offline Dec 11 (data/sonar/manta_vision_compare_dec11/
+    # naming_fill), share of visible GT time at the 1.0 m gate vs base, three
+    # check sets (Nov 17-18 real hand-GT runs / Dec 5 real hand-GT runs /
+    # 9 sim 2026sonartru matches): bracketed right +0.6 / +1.3 / +1.3 pts,
+    # wrong +0.01 / +0.06 / +0.06; persist right +3.2 / +5.8 / +6.7, wrong
+    # +0.4 / +0.9 / +1.5 (its fills ~85% precise; the extra wrong sits in
+    # already-bad matches). Handing a team to a nearby unnamed robot after
+    # its run lost it was tested and rejected (+6 to +10 right for +1.3 to
+    # +3.7 wrong). DEFAULT "bracketed" (Dec 11). LABEL_FILL=off to disable.
+    Knob("label_fill", "LABEL_FILL", str, "bracketed",
+         choices=("off", "bracketed", "persist"), section="Identity & votes"),
     # Window-label chain roster elimination (window_labels.eliminate_chains),
     # EXPERIMENTAL: after the fill, an unlabelled frame of a track chain takes
     # the third team of its slot's alliance when the alliance's other two
@@ -1577,6 +1597,18 @@ KNOBS = [
     # ROBOT_HEIGHT_SIDECAR=0 to disable (scripts/robot_height_backfill.py
     # still back-fills by hand).
     Knob("robot_height_sidecar", "ROBOT_HEIGHT_SIDECAR", bool, True,
+         section="Streaming & output"),
+    # Announcer commentary (web/announcer.py): at finalize, after window labels,
+    # the local FRC Judge transcribes the match video's audio (Whisper, word
+    # times) and its Gemma model lists per-team notes (dead, stuck, broken,
+    # tipped, defense, penalties) into data/announcer/{event}/{match}.json for
+    # the scouting Announcer tab. LOCAL judge only (hosted Jev has no
+    # transcribe endpoint); skipped without an audio stream or a roster.
+    # Cost ~30 s Whisper word timing + ~20 s Gemma per match, ~5 GB transient
+    # VRAM on top of the judge. Never fails the job (a failure is a degradation
+    # warning). ANNOUNCER=0 to disable; scripts/announcer_backfill.py
+    # back-fills old matches.
+    Knob("announcer", "ANNOUNCER", bool, True,
          section="Streaming & output"),
     # 60 Hz airborne-ball tracking on the corner cameras too (web/field/
     # airborne_ball_tracker.py fuse_corner_evidence). Corner balls are not
