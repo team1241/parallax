@@ -156,8 +156,8 @@ Owner: the user (renting a pod costs money). An agent can help with commands.
    git-ignored. Download it from
    `https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n.pt`.
    (Done on the Mac on 2026-12-10.)
-3. `rp gpus`, then `rp up --dry-run --secrets-from-env --no-judge`, then
-   `rp up --gpu "<type>" --yes --secrets-from-env --no-judge`. `rp up` asks for 8 or
+3. `rp gpus`, then `rp up --dry-run --secrets-from-env --no-judge --no-vllm`, then
+   `rp up --gpu "<type>" --yes --secrets-from-env --no-judge --no-vllm`. `rp up` asks for 8 or
    more vCPUs by default. The pipeline uses about 3 to 4 cores, and CPU clock speed
    matters.
 4. Bumper reader: the local Gemma judge needs `data/teacher/models/frc_judge_e4b_v3.tar`,

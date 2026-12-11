@@ -988,14 +988,21 @@ def deploy_to_pod(st: dict, args, plan: BundlePlan, td: Path, secrets: dict) -> 
         upload_cookies(st, args.cookies)
     # remembered so `push --bootstrap` / `push --with-weights` keep the choice
     st["no_judge"] = bool(args.no_judge)
+    st["no_vllm"] = bool(getattr(args, "no_vllm", False))
     save_state(st)
     print("bootstrapping (first boot: ~10-15 min for venv + ~3.5 GB SAM3 download)...", flush=True)
-    run_bootstrap(st, boot_args=judge_boot_args(st))
+    run_bootstrap(st, boot_args=pod_boot_args(st))
 
 
-def judge_boot_args(st: dict) -> str:
-    """bootstrap.sh flag for a pod set up with `up --no-judge` (cloud Jev reader)."""
-    return "--no-judge" if st.get("no_judge") else ""
+def pod_boot_args(st: dict) -> str:
+    """bootstrap.sh flags for the choices made at `up`: --no-judge (cloud Jev
+    reader) and --no-vllm (skip the optional vLLM reader for tune arm Q)."""
+    flags = []
+    if st.get("no_judge"):
+        flags.append("--no-judge")
+    if st.get("no_vllm"):
+        flags.append("--no-vllm")
+    return " ".join(flags)
 
 
 def finish_up(st: dict, args) -> int:
@@ -1119,7 +1126,7 @@ def cmd_push(args) -> int:
         print_plan(plan)
         push_bundle(st, plan, Path(td), replace_code=True)
     if args.bootstrap:
-        run_bootstrap(st, boot_args=judge_boot_args(st))
+        run_bootstrap(st, boot_args=pod_boot_args(st))
     else:
         restart_server(st, force=True)
     st["pushed_ref"] = args.ref
@@ -1942,6 +1949,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-judge", action="store_true",
                    help="skip the local Gemma 4 FRC Judge (no frc_judge_e4b_v3.tar needed); "
                         "the bumper reader uses cloud Jev (JEV_TYPESAFE_API_TOKEN)")
+    p.add_argument("--no-vllm", action="store_true",
+                   help="skip the optional vLLM reader install (only `tune` arm Q uses it; saves ~7 min)")
     _common_bundle_flags(p)
     p.set_defaults(fn=cmd_up)
 

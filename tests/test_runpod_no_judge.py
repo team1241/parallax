@@ -52,12 +52,15 @@ def test_manifest_ships_adapter_when_judge_is_on(tmp_path):
 
 
 @pytest.mark.parametrize("state,flag", [({}, ""), ({"no_judge": False}, ""),
-                                        ({"no_judge": True}, "--no-judge")])
-def test_bootstrap_flag_follows_pod_state(state, flag):
-    assert cli.judge_boot_args(state) == flag
+                                        ({"no_judge": True}, "--no-judge"),
+                                        ({"no_vllm": True}, "--no-vllm"),
+                                        ({"no_judge": True, "no_vllm": True}, "--no-judge --no-vllm")])
+def test_bootstrap_flags_follow_pod_state(state, flag):
+    assert cli.pod_boot_args(state) == flag
 
 
 def test_up_accepts_no_judge():
     ap = cli.build_parser()
     assert ap.parse_args(["up", "--no-judge"]).no_judge is True
     assert ap.parse_args(["up"]).no_judge is False
+    assert ap.parse_args(["up", "--no-vllm"]).no_vllm is True
