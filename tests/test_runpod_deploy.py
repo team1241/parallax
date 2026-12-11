@@ -317,7 +317,7 @@ def test_requirements_pins():
     assert "torch==2.10.0+cu128" in req and "torchvision==0.25.0+cu128" in req
     assert "opencv-python-headless==" in req and "\nopencv-python==" not in req
     assert not any(l.strip().lower().startswith("vllm") for l in req.splitlines())
-    assert "yt-dlp==2026.10.26" in req
+    assert "yt-dlp==2026.12.6" in req and "yt-dlp-ejs==" in req   # team1241: JS challenge solver
     git_req = (RUNPOD / "requirements-runpod-git.txt").read_text()
     pyproject = (REPO / "pyproject.toml").read_text()
     for commit in ("2b90b9f5ceec907a1c18123530e92e794ad901a4", "8e451d5eb43c817b64ae7577fb7b9ae223db88a9"):
