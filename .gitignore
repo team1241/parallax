@@ -236,3 +236,6 @@ data/eval/fuel_yolo/
 data/showcase/
 data/showcase_cache/
 data/showcase_dev/
+
+# team1241: local secrets (YouTube cookies and the like). Never commit.
+team1241/secrets/

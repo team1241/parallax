@@ -12,6 +12,8 @@ conflicts, and when upstream adds a feature that makes one of these changes unne
 | `tests/test_runpod_deploy.py`, `tests/test_runpod_swarm.py` | `test_create_body_dry_run_shape`, `test_partial_pod_creation_keeps_created_pods`, `test_swarm_up_dry_run_creates_nothing`, `test_lost_members_are_stopped_pulled_billed_and_revived` | Expect v2 body fields and the `/action` path. | Same v2 move. |
 | `deploy/runpod/bootstrap.sh` | `has no kernels for` (import smoke test) | The GPU check accepts kernels built for an older minor version of the same major architecture (for example `sm_86` on an `sm_89` L40S). | The check refused every Ada GPU (L40S, RTX 4090, RTX 6000 Ada), because PyTorch's cu128 wheels list `sm_86` but not `sm_89`. CUDA runs `sm_86` code on `sm_89`, and the matmul after the check proves it. |
 | `deploy/runpod/runpod_cli.py` | `def pod_boot_args`, the `up` parser | `rp up --no-vllm` skips the optional vLLM reader install (only `tune` arm Q uses it). The pod state keeps the choice, like `--no-judge`. | Saves about 7 minutes on a first install. |
+| `.gitignore` | end of file | Ignores `team1241/secrets/`. | Local secrets, such as the YouTube cookies file, live there. |
+| `.env.example` | `YTDLP_COOKIES_FILE` | The example path is `team1241/secrets/youtube_cookies.txt`. | Points at the ignored secrets folder. |
 
 New files next to upstream files (no conflict risk, listed so they are easy to find):
 
