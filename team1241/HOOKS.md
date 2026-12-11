@@ -14,6 +14,7 @@ conflicts, and when upstream adds a feature that makes one of these changes unne
 | `deploy/runpod/runpod_cli.py` | `def pod_boot_args`, the `up` parser | `rp up --no-vllm` skips the optional vLLM reader install (only `tune` arm Q uses it). The pod state keeps the choice, like `--no-judge`. | Saves about 7 minutes on a first install. |
 | `.gitignore` | end of file | Ignores `team1241/secrets/`. | Local secrets, such as the YouTube cookies file, live there. |
 | `.env.example` | `YTDLP_COOKIES_FILE` | The example path is `team1241/secrets/youtube_cookies.txt`. | Points at the ignored secrets folder. |
+| `deploy/runpod/requirements-runpod.txt` | `yt-dlp==` | `yt-dlp==2026.12.6` and new `yt-dlp-ejs==0.9.0`. | yt-dlp 2026.10.26 had no working JS challenge solver for YouTube's current player, so YouTube offered only images ("Requested format is not available"). `yt-dlp-ejs` is the solver; it runs on deno. Drop this hook when upstream pins a newer yt-dlp with `yt-dlp-ejs`. |
 
 New files next to upstream files (no conflict risk, listed so they are easy to find):
 
